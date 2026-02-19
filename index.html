@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ZType Clone - HTML5</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background-color: #1a1a2e;
+            color: #e0e0e0;
+            font-family: 'Press Start 2P', cursive, monospace; /* Pixel font for retro feel */
+            font-size: 1rem;
+        }
+
+        /* Import Google Font for pixelated look */
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+        #game-container {
+            position: relative;
+            width: 800px;
+            height: 600px;
+            border: 2px solid #00f0ff;
+            box-shadow: 0 0 15px #00f0ff;
+            background-color: #0d0d1a;
+            overflow: hidden; /* Hide anything drawn outside canvas */
+        }
+
+        #gameCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            background-color: transparent; /* Canvas background will be handled by game-container */
+        }
+
+        #player-input {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 70%;
+            padding: 10px;
+            background-color: #333;
+            border: 2px solid #00ff00;
+            color: #00ff00;
+            font-family: 'Press Start 2P', cursive, monospace;
+            font-size: 1.2rem;
+            text-align: center;
+            box-shadow: 0 0 10px #00ff00;
+            outline: none; /* Remove default focus outline */
+            caret-color: transparent; /* Hide blinking cursor */
+        }
+
+        #score-display {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            font-size: 1.2rem;
+            color: #00f0ff;
+            z-index: 10;
+        }
+
+        #message-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.8);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #fff;
+            font-size: 2rem;
+            text-align: center;
+            z-index: 100;
+            cursor: pointer;
+        }
+        #message-overlay button {
+            background-color: #00f0ff;
+            color: #0d0d1a;
+            border: none;
+            padding: 15px 30px;
+            margin-top: 20px;
+            font-size: 1.5rem;
+            font-family: 'Press Start 2P', cursive, monospace;
+            cursor: pointer;
+            box-shadow: 0 0 10px #00f0ff;
+        }
+        #final-score {
+            font-size: 2.5rem;
+            color: #ff00ff;
+            margin-top: 20px;
+        }
+
+        .instructions {
+            margin-top: 20px;
+            font-size: 0.9rem;
+            color: #aaa;
+            max-width: 800px;
+            text-align: center;
+            line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        <div id="score-display">SCORE: 0</div>
+        <input type="text" id="player-input" autofocus autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+        
+        <div id="message-overlay">
+            <h1>ZType Clone</h1>
+            <p>Type the words to destroy the enemies!</p>
+            <button onclick="startGame()">START GAME</button>
+            <p id="final-score" style="display:none;"></p>
+        </div>
+    </div>
+
+    <div class="instructions">
+        <p><strong>Instructions:</strong> Type the words that appear on the screen to destroy the enemy ships. If an enemy reaches the bottom, you lose! Start typing any word to target it.</p>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const playerInput = document.getElementById('player-input');
+        const scoreDisplay = document.getElementById('score-display');
+        const messageOverlay = document.getElementById('message-overlay');
+        const finalScoreDisplay = document.getElementById('final-score');
+
+        // --- Game State Variables ---
+        let score = 0;
+        let gameOver = true;
+        let words = [];
+        let lasers = [];
+        let explosions = [];
+        let activeWord = null; // The word currently being typed
+        let wordSpawnTimer = 0;
+        let baseSpawnInterval = 1500; // ms
+        let currentSpawnInterval = baseSpawnInterval;
+
+        // --- Audio Context ---
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        // --- Word List (Simplified for brevity) ---
+        const DICTIONARY = [
+            "ALPHA", "BRAVO", "CHARLIE", "DELTA", "ECHO", "FOXTROT", "GOLF", "HOTEL",
+            "INDIA", "JULIET", "KILO", "LIMA", "MIKE", "NOVEMBER", "OSCAR", "PAPA",
+            "QUEBEC", "ROMEO", "SIERRA", "TANGO", "UNIFORM", "VICTOR", "WHISKEY",
+            "XRAY", "YANKEE", "ZULU", "QUICK", "BROWN", "FOX", "JUMPS", "OVER",
+            "LAZY", "DOG", "SPACE", "LASER", "ALIEN", "COMET", "PULSAR", "ORBIT",
+            "STELLAR", "NEBULA", "GALAXY", "ASTEROID", "PLANET", "ROCKET", "FLIGHT"
+        ];
+
+        // --- Game Objects ---
+        class Word {
+            constructor(text, x, y, speed) {
+                this.text = text;
+                this.typedText = '';
+                this.x = x;
+                this.y = y;
+                this.speed = speed;
+                this.width = ctx.measureText(text).width + 20; // Estimate width
+                this.height = 30; // Estimate height
+                this.color = '#00f0ff'; // Default color
+            }
+
+            draw() {
+                // Draw ship body (rectangle)
+                ctx.fillStyle = '#333';
+                ctx.strokeStyle = this.color;
+                ctx.lineWidth = 2;
+                ctx.fillRect(this.x - 10, this.y - 20, this.width, this.height);
+                ctx.strokeRect(this.x - 10, this.y - 20, this.width, this.height);
+
+                // Draw word text
+                ctx.font = '20px "Press Start 2P"';
+                ctx.textAlign = 'left';
+
+                // Draw typed part in green
+                ctx.fillStyle = '#00ff00';
+                ctx.fillText(this.typedText, this.x, this.y);
+
+                // Draw untyped part in word's color
+                ctx.fillStyle = this.color;
+                ctx.fillText(this.text.substring(this.typedText.length), this.x + ctx.measureText(this.typedText).width, this.y);
+            }
+
+            update() {
+                this.y += this.speed;
+                // Game over if word reaches bottom
+                if (this.y > canvas.height) {
+                    gameOver = true;
+                    playSound(100, 'square', 0.5, 0.2); // Game over sound
+                }
+            }
+
+            isHit(letter) {
+                return this.text.startsWith(this.typedText + letter);
+            }
+
+            type(letter) {
+                if (this.isHit(letter)) {
+                    this.typedText += letter;
+                    playSound(600 + (this.typedText.length * 50), 'sine', 0.05, 0.05); // Key press sound
+                    return true;
+                }
+                playSound(150, 'square', 0.1, 0.05); // Error sound
+                return false;
+            }
+
+            isComplete() {
+                return this.typedText === this.text;
+            }
+        }
+
+        class Laser {
+            constructor(x, y, targetX, targetY) {
+                this.x = x;
+                this.y = y;
+                this.targetX = targetX;
+                this.targetY = targetY;
+                this.speed = 20;
+                this.color = '#ff00ff';
+                // Calculate direction vector
+                const angle = Math.atan2(targetY - y, targetX - x);
+                this.vx = Math.cos(angle) * this.speed;
+                this.vy = Math.sin(angle) * this.speed;
+            }
+
+            draw() {
+                ctx.strokeStyle = this.color;
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y);
+                ctx.lineTo(this.x - this.vx * 0.5, this.y - this.vy * 0.5); // Draw a short line
+                ctx.stroke();
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+            }
+
+            // A simple check if laser is "close enough" to target
+            hitsTarget(targetWord) {
+                const distSq = (this.x - targetWord.x) ** 2 + (this.y - targetWord.y) ** 2;
+                const targetRadiusSq = (targetWord.width / 2) ** 2; // Treat target as a circle roughly
+                return distSq < targetRadiusSq;
+            }
+        }
+
+        class Explosion {
+            constructor(x, y, size, color) {
+                this.x = x;
+                this.y = y;
+                this.size = size;
+                this.color = color;
+                this.frame = 0;
+                this.maxFrames = 15;
+            }
+
+            draw() {
+                const currentSize = this.size * (this.frame / this.maxFrames) * 2;
+                const alpha = 1 - (this.frame / this.maxFrames);
+                ctx.fillStyle = `rgba(255, 165, 0, ${alpha})`; // Orange
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, currentSize, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = `rgba(255, 255, 0, ${alpha})`; // Yellow core
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, currentSize * 0.6, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            update() {
+                this.frame++;
+                return this.frame >= this.maxFrames; // Returns true when explosion is finished
+            }
+        }
+
+
+        // --- Sound Functions ---
+        function playSound(freq, type, duration, volume = 0.1) {
+            // Resume AudioContext on first user interaction if it's suspended
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration); // Fade out
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        // --- Game Logic Functions ---
+        function spawnWord() {
+            const text = DICTIONARY[Math.floor(Math.random() * DICTIONARY.length)];
+            const x = Math.random() * (canvas.width - 100) + 50; // Random X, avoiding edges
+            const y = -50; // Start above canvas
+            const speed = 0.5 + (score / 500) * 0.1; // Speed increases with score
+            words.push(new Word(text, x, y, speed));
+        }
+
+        function updateGame() {
+            if (gameOver) return;
+
+            // Spawn words
+            wordSpawnTimer += 16; // Assuming 60 FPS = 16ms per frame
+            if (wordSpawnTimer >= currentSpawnInterval) {
+                spawnWord();
+                wordSpawnTimer = 0;
+                currentSpawnInterval = Math.max(500, baseSpawnInterval - (score * 5)); // Faster spawning with score
+            }
+
+            // Update words
+            for (let i = words.length - 1; i >= 0; i--) {
+                words[i].update();
+                if (words[i].y > canvas.height) {
+                    words.splice(i, 1);
+                    if (activeWord === words[i]) activeWord = null; // Clear active if it scrolled off
+                    gameOver = true; // Lose condition: word reaches bottom
+                    playSound(100, 'square', 0.5, 0.2);
+                    displayGameOver();
+                    return; // Stop updating if game over
+                }
+            }
+
+            // Update lasers
+            for (let i = lasers.length - 1; i >= 0; i--) {
+                lasers[i].update();
+                let laserRemoved = false;
+                
+                // Check if laser hits its intended target (activeWord)
+                if (activeWord && lasers[i].hitsTarget(activeWord)) {
+                    // This logic is simplified; a "real" ZType doesn't have visible lasers hitting
+                    // but directly destroys. We'll use this for visual flair.
+                    // For now, only remove laser if it's far or activeWord is destroyed.
+                }
+
+                // Remove laser if it goes off screen or hits target
+                if (lasers[i].y < -10 || lasers[i].y > canvas.height + 10 || lasers[i].x < -10 || lasers[i].x > canvas.width + 10) {
+                    lasers.splice(i, 1);
+                    laserRemoved = true;
+                }
+            }
+
+            // Update explosions
+            for (let i = explosions.length - 1; i >= 0; i--) {
+                if (explosions[i].update()) {
+                    explosions.splice(i, 1);
+                }
+            }
+        }
+
+        function drawGame() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height); // Clear canvas
+
+            // Draw words
+            words.forEach(word => word.draw());
+
+            // Draw lasers
+            lasers.forEach(laser => laser.draw());
+
+            // Draw explosions
+            explosions.forEach(explosion => explosion.draw());
+        }
+
+        function gameLoop() {
+            updateGame();
+            drawGame();
+            if (!gameOver) {
+                requestAnimationFrame(gameLoop);
+            }
+        }
+
+        // --- Input Handling ---
+        playerInput.addEventListener('input', (e) => {
+            if (gameOver) {
+                e.target.value = '';
+                return;
+            }
+
+            const typedLetter = e.target.value.toUpperCase();
+            e.target.value = ''; // Clear input immediately
+
+            if (typedLetter.length === 0) return; // No input
+
+            if (activeWord) {
+                // If an active word is selected, try to type into it
+                if (activeWord.type(typedLetter)) {
+                    if (activeWord.isComplete()) {
+                        score += activeWord.text.length; // Score by word length
+                        scoreDisplay.textContent = `SCORE: ${score}`;
+                        
+                        // Add explosion effect
+                        explosions.push(new Explosion(activeWord.x + activeWord.width / 2, activeWord.y - activeWord.height / 2, 50, 'orange'));
+                        playSound(880, 'square', 0.2, 0.3); // Explosion sound
+
+                        // Fire laser to explosion point
+                        lasers.push(new Laser(playerInput.offsetLeft + playerInput.offsetWidth / 2, canvas.height - 20, activeWord.x + activeWord.width / 2, activeWord.y - activeWord.height / 2));
+
+                        words = words.filter(word => word !== activeWord);
+                        activeWord = null; // Clear active word
+                    }
+                } else {
+                    // Typed wrong letter for active word, clear current input
+                    playerInput.value = ''; // Visual reset of current input
+                    // Don't clear activeWord, player can retry
+                }
+            } else {
+                // No active word, try to find a new one
+                for (const word of words) {
+                    if (word.isHit(typedLetter)) {
+                        activeWord = word;
+                        activeWord.type(typedLetter); // Type the first letter
+                        // Fire initial laser
+                        lasers.push(new Laser(playerInput.offsetLeft + playerInput.offsetWidth / 2, canvas.height - 20, activeWord.x + activeWord.width / 2, activeWord.y - activeWord.height / 2));
+                        break;
+                    }
+                }
+            }
+            playerInput.focus(); // Keep input focused
+        });
+
+        function startGame() {
+            score = 0;
+            scoreDisplay.textContent = `SCORE: ${score}`;
+            words = [];
+            lasers = [];
+            explosions = [];
+            activeWord = null;
+            gameOver = false;
+            wordSpawnTimer = 0;
+            currentSpawnInterval = baseSpawnInterval;
+            messageOverlay.style.display = 'none';
+            finalScoreDisplay.style.display = 'none';
+            playerInput.value = '';
+            playerInput.focus();
+            gameLoop();
+        }
+
+        function displayGameOver() {
+            messageOverlay.style.display = 'flex';
+            finalScoreDisplay.textContent = `FINAL SCORE: ${score}`;
+            finalScoreDisplay.style.display = 'block';
+            playerInput.blur(); // Remove focus from input
+        }
+
+        // Initial setup for game start
+        playerInput.focus(); // Focus on input when page loads (might be blocked by browser)
+
+        // Make sure AudioContext is resumed on a user gesture (like clicking Start Game)
+        messageOverlay.addEventListener('click', () => {
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        });
+
+    </script>
+</body>
+</html>
